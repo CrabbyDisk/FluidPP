@@ -3,8 +3,12 @@ const std = @import("std");
 const rl = @import("raylib");
 const rg = @import("raygui");
 
-const WIDTH = 64;
-const HEIGHT = 36;
+const WIDTH = 96;
+const HEIGHT = 54;
+
+const WINDOW_STATUS_BAR_HEIGHT = 24;
+const WINDOW_CLOSE_BUTTON_SIZE = 18;
+const CLOSE_TITLE_SIZE_DELTA_HALF = (WINDOW_STATUS_BAR_HEIGHT - WINDOW_CLOSE_BUTTON_SIZE) / 2;
 
 const SCALE: f32 = 20.0;
 const DT: f32 = 1.0 / 75.0;
@@ -15,8 +19,8 @@ const GridSimd = [HEIGHT][@divExact(WIDTH, vecLen)]vec;
 const Grid = [HEIGHT][WIDTH]f32;
 
 const boolVec = @Vector(vecLen, bool);
-const WallGrid = [HEIGHT]std.bit_set.Array(u8, WIDTH);
-const WallGridSimd = [HEIGHT][@divExact(WIDTH, vecLen)]boolVec;
+const BoolGrid = [HEIGHT]std.bit_set.Array(u8, WIDTH);
+const BoolGridSimd = [HEIGHT][@divExact(WIDTH, vecLen)]boolVec;
 
 fn calcDiv(div: *Grid, vel: *const MacGrid) void {
     for (div, 0..) |*row, y| {
@@ -30,7 +34,7 @@ fn calcDiv(div: *Grid, vel: *const MacGrid) void {
     }
 }
 
-fn calcPressure(pressure: *GridSimd, divergence: *const GridSimd, walls: *const WallGridSimd) void {
+fn calcPressure(pressure: *GridSimd, divergence: *const GridSimd, walls: *const BoolGridSimd) void {
     const old = pressure.*;
     for (pressure, 0..) |*row, y| {
         for (row, 0..) |*chunk, x| {
@@ -42,18 +46,16 @@ fn calcPressure(pressure: *GridSimd, divergence: *const GridSimd, walls: *const 
             const btmRow = if (y == HEIGHT - 1) undefined else old[y + 1][x];
             const btm = @select(f32, btmWall, old[y][x], btmRow);
 
-            const leftWall = if (x == 0)
-                std.simd.shiftElementsRight(walls[y][x], 1, true)
-            else
-                std.simd.shiftElementsRight(walls[y][x], 1, walls[y][x - 1][vecLen - 1]);
+            const prevLastWall = if (x == 0) true else walls[y][x - 1][vecLen - 1];
+            const leftWall = std.simd.shiftElementsRight(walls[y][x], 1, prevLastWall);
+
             const prevLast = if (x == 0) old[y][x][0] else old[y][x - 1][vecLen - 1];
             const leftRow = std.simd.shiftElementsRight(old[y][x], 1, prevLast);
             const left = @select(f32, leftWall, old[y][x], leftRow);
 
-            const rightWall = if (x == WIDTH / vecLen - 1)
-                std.simd.shiftElementsLeft(walls[y][x], 1, true)
-            else
-                std.simd.shiftElementsLeft(walls[y][x], 1, walls[y][x + 1][0]);
+            const nextFirstWall = if (x == WIDTH / vecLen - 1) true else walls[y][x + 1][0];
+            const rightWall = std.simd.shiftElementsLeft(walls[y][x], 1, nextFirstWall);
+
             const nextFirst = if (x == WIDTH / vecLen - 1) old[y][x][vecLen - 1] else old[y][x + 1][0];
             const rightRow = std.simd.shiftElementsLeft(old[y][x], 1, nextFirst);
             const right = @select(f32, rightWall, old[y][x], rightRow);
@@ -176,10 +178,12 @@ const MacGrid = struct {
     fn drawStreamlines(self: *MacGrid) void {
         for (0..HEIGHT) |y| {
             for (0..WIDTH) |x| {
-                var xPos = @as(f32, @floatFromInt(x)) + 0.5;
-                var yPos = @as(f32, @floatFromInt(y)) + 0.5;
+                var xPos: f32 = @floatFromInt(x);
+                xPos += 0.5;
+                var yPos: f32 = @floatFromInt(y);
+                yPos += 0.5;
                 var length: f32 = 0.0;
-                var points: [32]rl.Vector2 = undefined;
+                var points: [16]rl.Vector2 = undefined;
                 const len = for (&points, 0..) |*point, count| {
                     if (length >= 5.0) {
                         break count;
@@ -210,7 +214,7 @@ fn drawPressure(pressure: *const Grid) void {
     }
 }
 
-fn project(vel: *MacGrid, pressure: *const Grid, walls: *const WallGrid) void {
+fn project(vel: *MacGrid, pressure: *const Grid, walls: *const BoolGrid) void {
     for (&vel.gridX, 0..) |*row, y| {
         for (row, 0..) |*cell, x| {
             if (x == 0 or x == WIDTH or walls[y].isSet(x - 1) or walls[y].isSet(x)) continue;
@@ -276,6 +280,92 @@ fn advect(vel: *MacGrid) void {
     }
 }
 
+const Params = struct {
+    const DrawMode = enum(i32) {
+        arrows = 0,
+        streamlines,
+        color,
+        arrowcolor,
+        streamlinecolor,
+    };
+    const MouseMode = enum(i32) {
+        push = 0,
+        wall,
+    };
+    const HelpMenu = enum {
+        draw_mode,
+        mouse_mode,
+        draw_perf,
+        iterations,
+        steps,
+        blow,
+    };
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    moving: bool = false,
+    drawMode: DrawMode = .streamlinecolor,
+    mouseMode: MouseMode = .push,
+    drawPerf: bool = true,
+    helpMenu: ?HelpMenu = null,
+
+    iterations: usize = 100,
+    itersBox: i32 = 100,
+    itersBoxEdit: bool = false,
+
+    steps: usize = 1,
+    stepsBox: i32 = 1,
+    stepsEdit: bool = false,
+
+    blow: f32 = 0.0,
+
+    fn draw(self: *Params) void {
+        _ = rg.panel(.init(self.x, self.y, 210, 240), "Controls");
+
+        _ = rg.comboBox(.init(self.x + 8, self.y + 32, 150, 24), "Push fluid around;Place/remove walls", @ptrCast(&self.mouseMode));
+        if (rg.button(.init(self.x + 180, self.y + 32, 24, 24), "#193#")) self.helpMenu = .mouse_mode;
+
+        _ = rg.comboBox(.init(self.x + 8, self.y + 64, 150.0, 24.0), "Arrows;Streamlines;Color;Arrows and color;Streamlines and color", @ptrCast(&self.drawMode));
+        if (rg.button(.init(self.x + 180, self.y + 64, 24, 24), "#193#")) self.helpMenu = .draw_mode;
+
+        const iterationBox: rg.Result = @fromBackingInt(rg.spinner(.init(self.x + 8, self.y + 96, 120, 24), "", &self.itersBox, 1, 500, self.itersBoxEdit));
+        if (rg.button(.init(self.x + 180, self.y + 96, 24, 24), "#193#")) self.helpMenu = .iterations;
+        if (iterationBox == .pressed) {
+            self.itersBoxEdit = !self.itersBoxEdit;
+        }
+        if (self.itersBox > 0 and self.itersBox <= 500) {
+            self.iterations = @intCast(self.itersBox);
+        }
+
+        const stepsBox: rg.Result = @fromBackingInt(rg.spinner(.init(self.x + 8, self.y + 128, 120, 24), "", &self.stepsBox, 1, 20, self.stepsEdit));
+        if (rg.button(.init(self.x + 180, self.y + 128, 24, 24), "#193#")) self.helpMenu = .steps;
+        if (stepsBox == .pressed) {
+            self.stepsEdit = !self.stepsEdit;
+        }
+        if (self.stepsBox > 0 and self.stepsBox <= 20) {
+            self.steps = @intCast(self.stepsBox);
+        }
+
+        _ = rg.checkBox(.{ .x = self.x + 8, .y = self.y + 160, .width = 24, .height = 24 }, "Draw performance metrics", &self.drawPerf);
+        if (rg.button(.init(self.x + 180, self.y + 160, 24, 24), "#193#")) self.helpMenu = .draw_perf;
+
+        _ = rg.slider(.init(self.x + 8, self.y + 192, 150, 24), "", "", &self.blow, 0.0, 2.0);
+        if (rg.button(.init(self.x + 180, self.y + 192, 24, 24), "#193#")) self.helpMenu = .blow;
+
+        if (self.helpMenu) |menu| {
+            const msg = switch (menu) {
+                .draw_mode => "hello",
+                .mouse_mode => "foo",
+                .draw_perf => "bar",
+                .iterations => "foobar",
+                .steps => "barfoo",
+                .blow => "other",
+            };
+            if (rg.windowBox(.init(160, 160, 300, 300), "Help Menu") == 1) self.helpMenu = null;
+            _ = rg.label(.init(168, 168, 300, 284), msg);
+        }
+    }
+};
+
 pub fn main(init: std.process.Init) !void {
     // Initialization
     //--------------------------------------------------------------------------------------
@@ -291,68 +381,67 @@ pub fn main(init: std.process.Init) !void {
     var vel: MacGrid = .zeroes();
     var div: Grid align(@alignOf(vec)) = @splat(@splat(0.0));
     var pressure: Grid align(@alignOf(vec)) = @splat(@splat(0.0));
-    var wallGrid: WallGrid = @splat(.empty);
+    var wallGrid: BoolGrid = @splat(.empty);
+    var lowest: i32 = std.math.maxInt(i32);
     const clock = std.Io.Clock.awake;
-    for (&vel.gridX) |*row| {
-        row[0] = 1.0;
-        row[WIDTH] = 1.0;
-    }
 
-    const DrawMode = enum(i32) {
-        arrows = 0,
-        streamlines,
-        color,
-        arrowcolor,
-        streamlinecolor,
-    };
-    const MouseMode = enum(i32) {
-        push = 0,
-        wall,
-    };
-    var mouseMode: MouseMode = .push;
-    var drawMode: DrawMode = .streamlinecolor;
-
+    var params: Params = .{};
     while (!rl.windowShouldClose()) {
         const pos = rl.getMousePosition();
-        switch (mouseMode) {
-            .push => {
-                if (rl.isMouseButtonDown(.left)) {
-                    const delta = rl.getMouseDelta();
-                    const cellX, const cellY = vel.getCellPtrs(pos.x / SCALE, pos.y / SCALE);
-                    cellX.* += delta.x / SCALE * 10.0;
-                    cellY.* += delta.y / SCALE * 10.0;
-                }
-            },
-            .wall => {
-                if (rl.isMouseButtonDown(.left)) {
-                    const x: usize = @round(pos.x / SCALE - 0.5);
-                    const y: usize = @round(pos.y / SCALE - 0.5);
-                    wallGrid[y].set(x);
-                    vel.gridX[y][x] = 0;
-                    vel.gridX[y][x + 1] = 0;
-                    vel.gridY[y][x] = 0;
-                    vel.gridY[y + 1][x] = 0;
-                }
-                if (rl.isMouseButtonDown(.right)) {
-                    const x: usize = @round(pos.x / SCALE - 0.5);
-                    const y: usize = @round(pos.y / SCALE - 0.5);
-                    wallGrid[y].unset(x);
-                }
-            },
+        const delta = rl.getMouseDelta();
+        if (params.moving) {
+            params.x += delta.x;
+            params.y += delta.y;
+            if (rl.isMouseButtonReleased(.left)) {
+                params.moving = false;
+            }
+        } else if (rl.checkCollisionPointRec(pos, .{ .x = params.x, .y = params.y, .width = 240, .height = 240 })) {
+            if (rl.isMouseButtonPressed(.left) and rl.checkCollisionPointRec(pos, .{ .x = params.x, .y = params.y, .width = 240, .height = 24 })) params.moving = true;
+        } else {
+            switch (params.mouseMode) {
+                .push => {
+                    if (rl.isMouseButtonDown(.left)) {
+                        const cellX, const cellY = vel.getCellPtrs(pos.x / SCALE, pos.y / SCALE);
+                        cellX.* += delta.x / SCALE * 10.0;
+                        cellY.* += delta.y / SCALE * 10.0;
+                    }
+                },
+                .wall => {
+                    if (rl.isMouseButtonDown(.left)) {
+                        const x: usize = @round(pos.x / SCALE - 0.5);
+                        const y: usize = @round(pos.y / SCALE - 0.5);
+                        wallGrid[y].set(x);
+                        vel.gridX[y][x] = 0;
+                        vel.gridX[y][x + 1] = 0;
+                        vel.gridY[y][x] = 0;
+                        vel.gridY[y + 1][x] = 0;
+                    }
+                    if (rl.isMouseButtonDown(.right)) {
+                        const x: usize = @round(pos.x / SCALE - 0.5);
+                        const y: usize = @round(pos.y / SCALE - 0.5);
+                        wallGrid[y].unset(x);
+                    }
+                },
+            }
         }
+
         // Update
         //----------------------------------------------------------------------------------
 
         const updateStart = clock.now(init.io);
-        for (0..10) |_| {
+        for (&vel.gridX) |*row| {
+            row[0] = params.blow;
+            row[WIDTH] = params.blow;
+        }
+        for (0..@intCast(params.steps + 1)) |_| {
             calcDiv(&div, &vel);
-            for (0..100) |_| {
+            for (0..params.iterations + 1) |_| {
                 calcPressure(@ptrCast(&pressure), @ptrCast(&div), @ptrCast(&wallGrid));
             }
             project(&vel, &pressure, &wallGrid);
             advect(&vel);
+            pressure = @splat(@splat(0.0));
         }
-        pressure = @splat(@splat(0.0));
         const updateTime = updateStart.untilNow(init.io, clock);
         //----------------------------------------------------------------------------------
 
@@ -363,7 +452,7 @@ pub fn main(init: std.process.Init) !void {
         const drawStart = clock.now(init.io);
 
         rl.clearBackground(.white);
-        switch (drawMode) {
+        switch (params.drawMode) {
             .arrows => {
                 vel.drawArrows();
             },
@@ -396,21 +485,35 @@ pub fn main(init: std.process.Init) !void {
 
         const drawTime = drawStart.untilNow(init.io, clock);
 
-        rl.drawFPS(10, 0);
-        {
-            var buf: [16]u8 = std.mem.zeroes([16]u8);
-            var writer = std.Io.Writer.fixed(&buf);
-            try updateTime.format(&writer);
-            rl.drawText(@ptrCast(&buf), 10, 30, 20, .red);
+        const fps = rl.getFPS();
+        if (rl.isKeyPressed(.r)) {
+            lowest = std.math.maxInt(i32);
         }
-        {
-            var buf: [16]u8 = std.mem.zeroes([16]u8);
-            var writer = std.Io.Writer.fixed(&buf);
-            try drawTime.format(&writer);
-            rl.drawText(@ptrCast(&buf), 10, 60, 20, .red);
+        if (fps < lowest) {
+            lowest = fps;
         }
-        _ = rg.comboBox(.init(10.0, 90.0, 150.0, 20.0), "Arrows;Streamlines;Color;Arrows and color;Streamlines and color", @ptrCast(&drawMode));
-        _ = rg.comboBox(.init(10.0, 120.0, 150.0, 20.0), "Push fluid around;Place/remove walls", @ptrCast(&mouseMode));
+        if (params.drawPerf) {
+            rl.drawFPS(10, 0);
+            {
+                var buf: [16]u8 = std.mem.zeroes([16]u8);
+                var writer = std.Io.Writer.fixed(&buf);
+                try updateTime.format(&writer);
+                rl.drawText(@ptrCast(&buf), 10, 30, 20, .red);
+            }
+            {
+                var buf: [16]u8 = std.mem.zeroes([16]u8);
+                var writer = std.Io.Writer.fixed(&buf);
+                try drawTime.format(&writer);
+                rl.drawText(@ptrCast(&buf), 10, 60, 20, .red);
+            }
+            {
+                var buf: [16]u8 = std.mem.zeroes([16]u8);
+                const end = std.fmt.printInt(&buf, lowest, 10, .lower, .{});
+                rl.drawText(@ptrCast(buf[0..end]), 10, 90, 20, .red);
+            }
+        }
+        params.draw();
+
         //----------------------------------------------------------------------------------
     }
 }
