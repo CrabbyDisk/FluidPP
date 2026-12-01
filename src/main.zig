@@ -3,6 +3,8 @@ const std = @import("std");
 const rl = @import("raylib");
 const rg = @import("raygui");
 
+const style = @embedFile("style_genesis.rgs");
+
 const WIDTH = 96;
 const HEIGHT = 54;
 
@@ -319,16 +321,16 @@ const Params = struct {
     blow: f32 = 0.0,
 
     fn draw(self: *Params) void {
-        _ = rg.panel(.init(self.x, self.y, 210, 240), "Controls");
+        _ = rg.panel(.init(self.x, self.y, 240, 240), "Controls");
 
-        _ = rg.comboBox(.init(self.x + 8, self.y + 32, 150, 24), "Push fluid around;Place/remove walls", @ptrCast(&self.mouseMode));
-        if (rg.button(.init(self.x + 180, self.y + 32, 24, 24), "#193#")) self.helpMenu = .mouse_mode;
+        _ = rg.comboBox(.init(self.x + 8, self.y + 32, 180, 24), "Push fluid around;Place/remove walls", @ptrCast(&self.mouseMode));
+        if (rg.button(.init(self.x + 210, self.y + 32, 24, 24), "#193#")) self.helpMenu = .mouse_mode;
 
-        _ = rg.comboBox(.init(self.x + 8, self.y + 64, 150.0, 24.0), "Arrows;Streamlines;Color;Arrows and color;Streamlines and color", @ptrCast(&self.drawMode));
-        if (rg.button(.init(self.x + 180, self.y + 64, 24, 24), "#193#")) self.helpMenu = .draw_mode;
+        _ = rg.comboBox(.init(self.x + 8, self.y + 64, 180.0, 24.0), "Arrows;Streamlines;Color;Arrows and color;Streamlines and color", @ptrCast(&self.drawMode));
+        if (rg.button(.init(self.x + 210, self.y + 64, 24, 24), "#193#")) self.helpMenu = .draw_mode;
 
         const iterationBox: rg.Result = @fromBackingInt(rg.spinner(.init(self.x + 8, self.y + 96, 120, 24), "", &self.itersBox, 1, 500, self.itersBoxEdit));
-        if (rg.button(.init(self.x + 180, self.y + 96, 24, 24), "#193#")) self.helpMenu = .iterations;
+        if (rg.button(.init(self.x + 210, self.y + 96, 24, 24), "#193#")) self.helpMenu = .iterations;
         if (iterationBox == .pressed) {
             self.itersBoxEdit = !self.itersBoxEdit;
         }
@@ -337,7 +339,7 @@ const Params = struct {
         }
 
         const stepsBox: rg.Result = @fromBackingInt(rg.spinner(.init(self.x + 8, self.y + 128, 120, 24), "", &self.stepsBox, 1, 20, self.stepsEdit));
-        if (rg.button(.init(self.x + 180, self.y + 128, 24, 24), "#193#")) self.helpMenu = .steps;
+        if (rg.button(.init(self.x + 210, self.y + 128, 24, 24), "#193#")) self.helpMenu = .steps;
         if (stepsBox == .pressed) {
             self.stepsEdit = !self.stepsEdit;
         }
@@ -346,22 +348,52 @@ const Params = struct {
         }
 
         _ = rg.checkBox(.{ .x = self.x + 8, .y = self.y + 160, .width = 24, .height = 24 }, "Draw performance metrics", &self.drawPerf);
-        if (rg.button(.init(self.x + 180, self.y + 160, 24, 24), "#193#")) self.helpMenu = .draw_perf;
+        if (rg.button(.init(self.x + 210, self.y + 160, 24, 24), "#193#")) self.helpMenu = .draw_perf;
 
-        _ = rg.slider(.init(self.x + 8, self.y + 192, 150, 24), "", "", &self.blow, 0.0, 2.0);
-        if (rg.button(.init(self.x + 180, self.y + 192, 24, 24), "#193#")) self.helpMenu = .blow;
+        _ = rg.slider(.init(self.x + 8, self.y + 192, 180, 24), "", "", &self.blow, 0.0, 2.0);
+        if (rg.button(.init(self.x + 210, self.y + 192, 24, 24), "#193#")) self.helpMenu = .blow;
 
         if (self.helpMenu) |menu| {
             const msg = switch (menu) {
-                .draw_mode => "hello",
-                .mouse_mode => "foo",
-                .draw_perf => "bar",
-                .iterations => "foobar",
-                .steps => "barfoo",
-                .blow => "other",
+                .draw_mode =>
+                \\There are 3 available ways to represent the velocity. In the "Arrows" mode, there is an arrow drawn at the center of each cell.
+                \\The direction of the arrow represents the direction of movement of the fluid and the length is proportional to the speed.
+                \\In the "Streamlines" mode, a streamline is created at every cell center. A streamline can be interpreted as the trajectory
+                \\of a fluid particle if the velocities were frozen in time. In the "Color" mode, every cell of the fluid is colored differently.
+                \\The hue of the cell is based on the direction of the velocity at that point. Right is cyan, left is red, up is green and down is purple.
+                \\There are 2 modes combining either arrows or streamlines with color coding since they don't conflict.
+                ,
+                .mouse_mode =>
+                \\There are 2 modes for mouse interaction. In the "Push fluid around" mode, holding down the left mouse button and moving the mouse
+                \\will apply a force on the fluid at the local position. This allows the user to create a disturbance in the fluid.
+                \\In the "Place/remove walls" mode, pressing the left mouse button will cause a wall to be placed at the cursor position. The button
+                \\doesn't have to be released to place multiple walls. Pressing the right mouse button will cause the wall at the cursor position to
+                \\be removed. It behaves similarly to the placing action.
+                ,
+                .draw_perf =>
+                \\This toggle enables the drawing of performance metrics. Performance metrics are mainly for optimization and development. The first
+                \\number is the frame rate counter. It shows how many frames can be displayed per second. It should remain above 60 for a smooth experience.
+                \\The second and third number are the time spent on simulation logic and the time spent on rendering respectively. The last number is the
+                \\lowest recorded frame rate number. It can be reset by pressing the R key and it is used to measure the consistency of the performance.
+                ,
+                .iterations =>
+                \\This controls the iteration count. This can be thought of as the precision of the simulation. The higher the iteration count is,
+                \\the closer the simulation solver gets to the exact solution and the less error there is. Having a high iteration count makes the
+                \\simulation run slower.
+                ,
+                .steps =>
+                \\This controls the step count per frame. This can be thought of as how fast the simulation runs. A value of 1 means that 1 unit of
+                \\simulation time passes for each frame. A value of 2 means that 2 units of simulation time pass for each frame, and so on.
+                \\Increasing this value has a very large impact on the performance of the simulation and shouldn't need to be any higher than 10.
+                ,
+                .blow =>
+                \\This controls the blow speed of the simulation. In the simulation, there is support for applying a constant force to make the fluid
+                \\blow from left to right, like what would be found inside a wind tunnel.This can be used for testing the effect of obstacles on the
+                \\fluid without having to manually apply a force every time.
+                ,
             };
-            if (rg.windowBox(.init(160, 160, 300, 300), "Help Menu") == 1) self.helpMenu = null;
-            _ = rg.label(.init(168, 168, 300, 284), msg);
+            if (rg.windowBox(.init(460, 160, 1000, 300), "Help Menu") == 1) self.helpMenu = null;
+            _ = rg.label(.init(484, 168, 1000, 284), msg);
         }
     }
 };
@@ -375,6 +407,9 @@ pub fn main(init: std.process.Init) !void {
     rl.setConfigFlags(.{ .vsync_hint = true, .fullscreen_mode = true });
     rl.initWindow(screenWidth, screenHeight, "Fluid Sim");
     defer rl.closeWindow();
+
+    rg.loadStyleFromMemory(style);
+    rg.setStyle(.default, .text_line_spacing, 0);
 
     //--------------------------------------------------------------------------------------
 
@@ -471,7 +506,6 @@ pub fn main(init: std.process.Init) !void {
                 vel.drawStreamlines();
             },
         }
-        // drawPressure(&pressure);
         for (wallGrid, 0..) |row, y| {
             var iter = row.iterator(.{});
             while (iter.next()) |x| {
